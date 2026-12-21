@@ -4,7 +4,7 @@
     const a = document.activeElement;
     return !!a && ((a.tagName === "INPUT" && a.type !== "range") || a.tagName === "TEXTAREA" || a.isContentEditable);
   }
-  const state = { key: "", lines: [], open: false, idx: -1, raf: 0, ref: { t: 0, at: 0 } };
+  const state = { gen: 0, key: "", lines: [], open: false, idx: -1, raf: 0, ref: { t: 0, at: 0 } };
 
   // ---------- Playback adapter ----------
   const parseClock = (s) => {
@@ -95,7 +95,7 @@
   // Spotify's player isn't scriptable from here, so do what a person would: click the progress bar at the
   // right spot (its input only moves in 5s steps, so it is kept as a fallback).
   const toast = (msg) => {
-    let t = document.getElementById("wsync-toast");
+    let t = root.querySelector("#wsync-toast");
     if (!t) { t = document.createElement("div"); t.id = "wsync-toast"; root.appendChild(t); }
     t.textContent = msg; t.style.display = "block";
     clearTimeout(toast.h); toast.h = setTimeout(() => { t.style.display = "none"; }, 3000);
@@ -261,6 +261,51 @@
   fullBtn.onclick = () => { fullBtn.textContent = root.classList.toggle("full") ? "Shrink" : "Expand"; };
   addEventListener("resize", applyGeo);
 
+  // ---------- Picture-in-Picture (Firefox Document PiP): move the whole panel into an always-on-top window ----------
+  let mode = "panel", pipWin = null, cssText = "";
+  try { mode = localStorage.getItem("wsync-mode") === "pip" ? "pip" : "panel"; } catch (e) {}
+  const saveMode = (m) => { mode = m; try { localStorage.setItem("wsync-mode", m); } catch (e) {} };
+  const pipSupported = () => { try { return !!window.documentPictureInPicture; } catch (e) { return false; } };
+  const pipBtn = document.createElement("button"); pipBtn.id = "wsync-pip";
+  const showPipBtn = () => { pipBtn.textContent = pipWin ? "Dock" : "PiP"; pipBtn.title = pipWin ? "Move back onto the page" : "Pop out into Picture-in-Picture"; };
+  showPipBtn();
+  bar.insertBefore(pipBtn, fullBtn);
+  browser.runtime.sendMessage({ type: "css" }).then((t) => { cssText = t || ""; }).catch(() => {});
+  function stopLoop() { state.gen++; try { (state.rafWin || window).cancelAnimationFrame(state.raf); } catch (e) {} }
+  function leavePip() {
+    const w = pipWin; if (!w) return;
+    pipWin = null; state.win = null; root.classList.remove("pip");
+    document.body.appendChild(root); showPipBtn();
+    try { w.close(); } catch (e) {}
+  }
+  async function openPip() {
+    let w;
+    try { w = await window.documentPictureInPicture.requestWindow({ width: 420, height: 560 }); }
+    catch (e) { toast("Couldn't open Picture-in-Picture."); saveMode("panel"); stopLoop(); loop(); return; }
+    if (!cssText) { try { cssText = await browser.runtime.sendMessage({ type: "css" }); } catch (e) {} }
+    const st = w.document.createElement("style");
+    st.textContent = (cssText || "") + "\nhtml,body{margin:0;height:100%;overflow:hidden;background:#0a0710}";
+    w.document.head.appendChild(st);
+    w.document.body.appendChild(root);
+    root.classList.add("open", "pip"); root.classList.remove("full");
+    pipWin = w; state.win = w; showPipBtn();
+    // Keys pressed in the PiP window reach the same shortcuts as on the page.
+    w.addEventListener("keydown", (e) => window.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, shiftKey: e.shiftKey, bubbles: true })));
+    // Closing the PiP window with its own X puts the panel back on the page and closes it.
+    w.addEventListener("pagehide", () => {
+      if (pipWin !== w) return;
+      pipWin = null; state.win = null; root.classList.remove("pip");
+      document.body.appendChild(root); showPipBtn(); setOpen(false);
+    });
+    stopLoop(); loop(); // the PiP window runs its own animation frames, so it keeps going when the Spotify tab is hidden
+  }
+  pipBtn.onclick = () => {
+    if (pipWin) { saveMode("panel"); leavePip(); applyGeo(); stopLoop(); loop(); return; }
+    if (!pipSupported()) { toast("Picture-in-Picture for web pages needs a newer Firefox (151+)."); return; }
+    saveMode("pip"); openPip();
+  };
+
+
   const dbg = document.createElement("div"); dbg.id = "wsync-debug"; root.appendChild(dbg);
   const diag = document.createElement("div"); diag.id = "wsync-diag"; root.appendChild(diag);
   let diagOn = false;
@@ -280,8 +325,12 @@
 
   const setOpen = (v) => {
     state.open = v; root.classList.toggle("open", v); toggle.style.display = v ? "none" : "";
-    if (v) { applyGeo(); state.lastF = 0; loop(); }
-    else { root.classList.remove("full"); fullBtn.textContent = "Expand"; cancelAnimationFrame(state.raf); }
+    if (v) {
+      applyGeo(); state.lastF = 0;
+      if (mode === "pip" && pipSupported() && !pipWin) openPip(); else { stopLoop(); loop(); }
+    } else {
+      leavePip(); root.classList.remove("full"); fullBtn.textContent = "Expand"; stopLoop();
+    }
   };
   toggle.onclick = () => setOpen(!state.open);
   root.querySelector("#wsync-close").onclick = () => setOpen(false);
@@ -331,12 +380,13 @@
       }
     }
   }
-  function loop() {
-    const n = performance.now();
+  function loop(gen) {
+    if (gen !== undefined && gen !== state.gen) return; // a newer loop took over
+    const g = state.gen, n = performance.now();
     if (state.lastF) stats.gap = Math.max(stats.gap, n - state.lastF);
     state.lastF = n;
     syncClock(); frame();
-    if (state.open) state.raf = requestAnimationFrame(loop);
+    if (state.open) { const W = state.win || window; state.rafWin = W; state.raf = W.requestAnimationFrame(() => loop(g)); }
   }
 
   // ---------- Track change ----------

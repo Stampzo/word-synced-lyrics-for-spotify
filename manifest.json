@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Word Sync Lyrics for Spotify",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Word-by-word synced, animated lyrics in a floating panel on the Spotify Web Player. Unofficial; not affiliated with Spotify.",
   "permissions": [
     "https://lyrics-api.boidu.dev/*",

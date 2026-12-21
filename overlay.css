@@ -4,15 +4,15 @@
 /* Floating panel (bottom-right by default); .full makes it fill the page */
 #wsync-root{position:fixed;right:24px;bottom:100px;width:420px;height:min(560px,70vh);min-width:260px;min-height:240px;z-index:9999;display:none;overflow:hidden;container-type:size;border-radius:14px;border:1px solid rgba(255,255,255,.14);box-shadow:0 14px 44px rgba(0,0,0,.55);background:radial-gradient(120% 90% at 50% 0%,#2b1f3d 0%,#120c1c 60%,#0a0710 100%);color:#fff;font-family:"Avenir Next","Segoe UI",system-ui,sans-serif}
 #wsync-root.open{display:block}
-#wsync-root.full{left:0!important;top:0!important;right:0!important;bottom:0!important;width:auto!important;height:auto!important;border-radius:0;border:0}
+#wsync-root.full,#wsync-root.pip{left:0!important;top:0!important;right:0!important;bottom:0!important;width:auto!important;height:auto!important;border-radius:0;border:0}
 
 #wsync-bar{position:absolute;top:0;left:0;right:0;height:44px;display:flex;align-items:center;gap:8px;padding:0 10px 0 14px;z-index:2;cursor:grab;touch-action:none;user-select:none;background:linear-gradient(180deg,rgba(0,0,0,.4),transparent)}
-#wsync-root.full #wsync-bar{cursor:default}
+#wsync-root.full #wsync-bar,#wsync-root.pip #wsync-bar{cursor:default}
 #wsync-title{margin-right:auto;font:600 12px system-ui,sans-serif;opacity:.7;letter-spacing:.04em}
 #wsync-bar button{padding:5px 11px;border:1px solid rgba(255,255,255,.3);border-radius:999px;background:rgba(0,0,0,.3);color:#fff;font:500 12px system-ui,sans-serif;cursor:pointer}
 #wsync-bar button:hover{background:rgba(255,255,255,.16)}
 #wsync-grip{position:absolute;right:0;bottom:0;width:20px;height:20px;z-index:3;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 55%,rgba(255,255,255,.5) 55%,rgba(255,255,255,.5) 62%,transparent 62%,transparent 72%,rgba(255,255,255,.5) 72%,rgba(255,255,255,.5) 79%,transparent 79%)}
-#wsync-root.full #wsync-grip{display:none}
+#wsync-root.full #wsync-grip,#wsync-root.pip #wsync-grip,#wsync-root.pip #wsync-full{display:none}
 
 #wsync-bg{position:absolute;inset:-60px;z-index:-1;background-size:cover;background-position:center;filter:blur(36px) saturate(1.35) brightness(.62);opacity:0;transition:opacity .6s;will-change:opacity}
 #wsync-bg.on{opacity:1}

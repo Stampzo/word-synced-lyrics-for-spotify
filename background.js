@@ -11,6 +11,7 @@ async function getText(url) {
 }
 
 browser.runtime.onMessage.addListener(async (msg) => {
+  if (msg.type === "css") { const r = await fetch(browser.runtime.getURL("overlay.css")); return r.text(); }
   if (msg.type !== "lyrics") return;
   const { title, artist, album, duration } = msg;
   const q = new URLSearchParams({ s: title, a: artist, al: album || "", d: String(Math.round(duration)) });

@@ -7,6 +7,7 @@ A Firefox extension that shows word-by-word synced, animated lyrics in a small f
 ## Features
 - Word-level highlighting where timing data exists, line-level otherwise
 - Floating panel: drag, resize, or expand to fullscreen
+- Optional Picture-in-Picture mode: pop the lyrics into an always-on-top Firefox window (needs a Firefox version with Document Picture-in-Picture support, 151 or newer)
 - Click any line to jump to that part of the song
 - Album-art background
 - Per-source sync offset (Better Lyrics / LRCLIB), remembered between sessions
