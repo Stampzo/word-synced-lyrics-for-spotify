@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "Spotify Word Sync",
+  "name": "Word Sync Lyrics for Spotify",
   "version": "1.0.0",
-  "description": "Word-synced animated lyrics overlay for the Spotify Web Player.",
+  "description": "Word-by-word synced, animated lyrics in a floating panel on the Spotify Web Player. Unofficial; not affiliated with Spotify.",
   "permissions": [
     "https://lyrics-api.boidu.dev/*",
     "https://lrclib.net/*"
@@ -28,7 +28,17 @@
   ],
   "browser_specific_settings": {
     "gecko": {
-      "id": "wordsync@example.local"
+      "id": "{d68dcb1e-b1af-4656-bad7-8bb30c71841b}",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "websiteContent"
+        ]
+      }
     }
+  },
+  "icons": {
+    "48": "icon-48.png",
+    "96": "icon-96.png"
   }
 }
