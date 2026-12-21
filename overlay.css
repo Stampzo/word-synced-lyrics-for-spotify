@@ -1,0 +1,46 @@
+#wsync-toggle{position:fixed;right:20px;bottom:100px;z-index:9998;padding:8px 14px;border:0;border-radius:999px;background:#1ed760;color:#000;font:600 13px system-ui,sans-serif;cursor:pointer}
+#wsync-toggle:focus-visible,#wsync-root button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+
+/* Floating panel (bottom-right by default); .full makes it fill the page */
+#wsync-root{position:fixed;right:24px;bottom:100px;width:420px;height:min(560px,70vh);min-width:260px;min-height:240px;z-index:9999;display:none;overflow:hidden;container-type:size;border-radius:14px;border:1px solid rgba(255,255,255,.14);box-shadow:0 14px 44px rgba(0,0,0,.55);background:radial-gradient(120% 90% at 50% 0%,#2b1f3d 0%,#120c1c 60%,#0a0710 100%);color:#fff;font-family:"Avenir Next","Segoe UI",system-ui,sans-serif}
+#wsync-root.open{display:block}
+#wsync-root.full{left:0!important;top:0!important;right:0!important;bottom:0!important;width:auto!important;height:auto!important;border-radius:0;border:0}
+
+#wsync-bar{position:absolute;top:0;left:0;right:0;height:44px;display:flex;align-items:center;gap:8px;padding:0 10px 0 14px;z-index:2;cursor:grab;touch-action:none;user-select:none;background:linear-gradient(180deg,rgba(0,0,0,.4),transparent)}
+#wsync-root.full #wsync-bar{cursor:default}
+#wsync-title{margin-right:auto;font:600 12px system-ui,sans-serif;opacity:.7;letter-spacing:.04em}
+#wsync-bar button{padding:5px 11px;border:1px solid rgba(255,255,255,.3);border-radius:999px;background:rgba(0,0,0,.3);color:#fff;font:500 12px system-ui,sans-serif;cursor:pointer}
+#wsync-bar button:hover{background:rgba(255,255,255,.16)}
+#wsync-grip{position:absolute;right:0;bottom:0;width:20px;height:20px;z-index:3;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 55%,rgba(255,255,255,.5) 55%,rgba(255,255,255,.5) 62%,transparent 62%,transparent 72%,rgba(255,255,255,.5) 72%,rgba(255,255,255,.5) 79%,transparent 79%)}
+#wsync-root.full #wsync-grip{display:none}
+
+#wsync-bg{position:absolute;inset:-60px;z-index:-1;background-size:cover;background-position:center;filter:blur(36px) saturate(1.35) brightness(.62);opacity:0;transition:opacity .6s;will-change:opacity}
+#wsync-bg.on{opacity:1}
+#wsync-shade{position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(10,7,16,.35),rgba(10,7,16,.72))}
+
+#wsync-status{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:80%;text-align:center;font-size:15px;opacity:.7}
+#wsync-toast{display:none;position:absolute;top:52px;left:50%;transform:translateX(-50%);padding:8px 16px;border-radius:999px;background:rgba(0,0,0,.65);font:500 13px system-ui,sans-serif;z-index:4;white-space:nowrap}
+
+/* Text scales with the panel (container query units) */
+#wsync-scroll{position:relative;height:100%;overflow-y:auto;padding:42cqh 6cqw;box-sizing:border-box;scrollbar-width:none;text-align:left}
+.wsync-line{max-width:900px;margin:0 auto .5em;font-size:clamp(18px,5.4cqw,54px);font-weight:800;line-height:1.2;opacity:.28;transition:opacity .35s;contain:layout style;cursor:pointer}
+.wsync-line.past{opacity:.45}
+.wsync-line.active{opacity:1}
+.wsync-line:not(.active):hover{opacity:.75}
+.wsync-word{display:inline-block;white-space:pre;color:transparent;background:linear-gradient(90deg,#fff var(--p,0%),rgba(255,255,255,.42) var(--p,0%));-webkit-background-clip:text;background-clip:text}
+.wsync-line.past .wsync-word,.wsync-word.sung{background:none;color:#fff;--p:100%}
+.wsync-line:not(.active):not(.past) .wsync-word{background:none;color:rgba(255,255,255,.6)}
+
+/* Offset control (bottom centre) */
+#wsync-sync{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:999px;background:rgba(0,0,0,.4);font-size:12px;opacity:.55;transition:opacity .2s;z-index:2;white-space:nowrap}
+#wsync-root:hover #wsync-sync{opacity:1}
+#wsync-sync button{width:24px;height:24px;border:1px solid rgba(255,255,255,.3);border-radius:50%;background:transparent;color:#fff;font-size:14px;line-height:1;cursor:pointer}
+#wsync-sync button:hover{background:rgba(255,255,255,.14)}
+#wsync-off{cursor:pointer;min-width:96px;text-align:center}
+
+/* Debug readout: hidden until you press D while hovering the panel */
+#wsync-debug{display:none;position:absolute;left:12px;right:12px;bottom:46px;font:11px ui-monospace,monospace;opacity:.55;z-index:2;word-break:break-word}
+#wsync-root.dbg #wsync-debug{display:block}
+#wsync-diag{display:none;position:absolute;left:12px;right:12px;bottom:76px;max-height:40%;overflow:auto;font:10px/1.4 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;opacity:.85;background:rgba(0,0,0,.55);padding:6px 8px;border-radius:6px;z-index:2}
+
+@media (prefers-reduced-motion:reduce){.wsync-line,#wsync-bg{transition:none}}

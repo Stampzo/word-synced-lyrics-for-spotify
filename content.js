@@ -1,0 +1,374 @@
+(() => {
+  const $ = (s) => document.querySelector(s);
+  function typing() {
+    const a = document.activeElement;
+    return !!a && ((a.tagName === "INPUT" && a.type !== "range") || a.tagName === "TEXTAREA" || a.isContentEditable);
+  }
+  const state = { key: "", lines: [], open: false, idx: -1, raf: 0, ref: { t: 0, at: 0 } };
+
+  // ---------- Playback adapter ----------
+  const parseClock = (s) => {
+    if (!s) return 0;
+    const p = s.split(":").map(Number);
+    return p.length === 3 ? p[0]*3600 + p[1]*60 + p[2] : p.length === 2 ? p[0]*60 + p[1] : p[0];
+  };
+  const trackInfo = () => {
+    // 1) Media Session (most stable), 2) tab title "Song • Artist", 3) DOM selectors
+    let title = "", artist = "", album = "";
+    try {
+      const m = navigator.mediaSession && navigator.mediaSession.metadata;
+      if (m && m.title) { title = m.title; artist = m.artist; album = m.album; }
+    } catch (e) {}
+    if (!title) {
+      const parts = document.title.split(" \u2022 ");
+      if (parts.length >= 2) { title = parts[0].trim(); artist = parts[1].replace(/\s*\|.*$/, "").trim(); }
+    }
+    if (!title) {
+      title = $('[data-testid="context-item-link"]')?.textContent?.trim() || "";
+      artist = $('[data-testid="context-item-info-artist"]')?.textContent?.trim() || "";
+    }
+    const dur = parseClock($('[data-testid="playback-duration"]')?.textContent);
+    return title && artist ? { title, artist, album, duration: dur } : null;
+  };
+  // Clock. Spotify's progress bar input keeps the exact position in milliseconds in its `value` attribute
+  // (its .value property is rounded to 5s steps, so the attribute is the one to read). Every change is a
+  // reading of "where the song is right now"; we keep our own smooth clock and let readings nudge it.
+  // Falls back to the on-screen timer (whole seconds) if the bar isn't there.
+  const cache = new Map();
+  const $c = (sel) => { let e = cache.get(sel); if (!e || !e.isConnected) { e = $(sel); cache.set(sel, e); } return e; };
+  const clock = { base: 0, frozen: 0, playing: false, have: false, hist: [], outAt: 0, pend: null, pendAt: 0, since: 0, lastKey: null, lastAt: 0 };
+  const stats = { reloads: 0, flips: 0, gap: 0, shown: 0, resetAt: 0, ticks: [] };
+  let clockSrc = "none";
+  const posAt = (now) => (clock.playing ? (now - clock.base) / 1000 : clock.frozen);
+  const playingNow = () => {
+    const l = $c('[data-testid="control-button-playpause"]')?.getAttribute("aria-label");
+    return l ? /pause/i.test(l) : performance.now() - clock.lastAt < 1400;
+  };
+  const readPos = () => {
+    const t = $c('[data-testid="playback-position"]')?.textContent;
+    const timerMs = t ? parseClock(t) * 1000 : null;
+    const raw = $c('[data-testid="playback-progressbar"] input')?.getAttribute("value");
+    const barMs = raw == null ? NaN : Number(raw);
+    if (isFinite(barMs) && barMs >= 0 && (timerMs == null || Math.abs(barMs - timerMs) < 2500)) { clockSrc = "bar"; return barMs; }
+    if (timerMs != null) { clockSrc = "timer"; return timerMs; }
+    clockSrc = "none"; return null;
+  };
+  const syncClock = () => {
+    const posMs = readPos();
+    if (posMs == null) return;
+    const now = performance.now(), raw = playingNow();
+    if (raw !== clock.pend) { clock.pend = raw; clock.pendAt = now; }
+    const playing = now - clock.pendAt > 150 ? raw : clock.playing;
+    if (playing !== clock.playing) {
+      if (!playing) clock.frozen = posAt(now); else clock.base = now - clock.frozen * 1000;
+      clock.playing = playing; clock.hist = []; clock.outAt = 0; stats.flips++;
+    }
+    if (posMs === clock.lastKey) return;
+    const dt = clock.lastAt ? now - clock.lastAt : 1000;
+    clock.lastKey = posMs; clock.lastAt = now;
+    stats.ticks.push(now);
+    while (stats.ticks.length && now - stats.ticks[0] > 5000) stats.ticks.shift();
+    if (!playing) { clock.frozen = posMs / 1000; return; }
+    const implied = now - posMs, off = implied - clock.base;
+    if (!clock.have) { clock.base = implied; clock.hist = [[now, implied]]; clock.have = true; clock.since = now; clock.outAt = 0; return; }
+    if (Math.abs(off) > 1500) {
+      // Odd reading: ignore it unless it persists (a real seek) or is huge (new track).
+      if (!clock.outAt) clock.outAt = now;
+      if (Math.abs(off) > 5000 || now - clock.outAt > 400) { clock.base = implied; clock.hist = [[now, implied]]; clock.outAt = 0; clock.since = now; }
+      return;
+    }
+    clock.outAt = 0;
+    clock.hist.push([now, implied]);
+    while (clock.hist[0][0] < now - 5000) clock.hist.shift();
+    // Late readings only ever push "implied" later, so the lowest recent one is the truest. Catch up to it
+    // quickly at first, then gently, so the lyrics never visibly jump.
+    let low = Infinity;
+    for (const h of clock.hist) if (h[1] < low) low = h[1];
+    const delta = low - clock.base, rate = now - clock.since < 5000 ? 500 : 150;
+    clock.base += delta < 0 ? Math.max(delta, -rate * dt / 1000) : delta * Math.min(1, 0.1 * dt / 1000);
+  };
+  let offset = 0;
+  try { offset = Number(localStorage.getItem("wsync-offset")) || 0; } catch (e) {}
+  const nowSec = () => posAt(performance.now());
+
+  // ---------- Click a line to seek ----------
+  // Spotify's player isn't scriptable from here, so do what a person would: click the progress bar at the
+  // right spot (its input only moves in 5s steps, so it is kept as a fallback).
+  const toast = (msg) => {
+    let t = document.getElementById("wsync-toast");
+    if (!t) { t = document.createElement("div"); t.id = "wsync-toast"; root.appendChild(t); }
+    t.textContent = msg; t.style.display = "block";
+    clearTimeout(toast.h); toast.h = setTimeout(() => { t.style.display = "none"; }, 3000);
+  };
+  const fire = (el, type, C, x, y) => el.dispatchEvent(new C(type, {
+    bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0,
+    buttons: /down|move/.test(type) ? 1 : 0, pointerId: 1, pointerType: "mouse", isPrimary: true,
+  }));
+  const barPos = () => Number($c('[data-testid="playback-progressbar"] input')?.getAttribute("value"));
+  function seekTo(sec) {
+    const box = $c('[data-testid="playback-progressbar"]');
+    const inp = box && box.querySelector("input");
+    const max = Number(inp?.getAttribute("max"));
+    if (!box || !(max > 0)) { toast("Can't find Spotify's progress bar."); return; }
+    const ms = Math.min(Math.max(sec * 1000, 0), max - 500);
+    const r = box.getBoundingClientRect(), x = r.left + (ms / max) * r.width, y = r.top + r.height / 2;
+    const target = box.querySelector("div") || box;
+    for (const [type, C] of [["pointerdown", PointerEvent], ["mousedown", MouseEvent], ["pointermove", PointerEvent], ["mousemove", MouseEvent], ["pointerup", PointerEvent], ["mouseup", MouseEvent], ["click", MouseEvent]]) fire(target, type, C, x, y);
+    // Move our clock straight away; the next real readings confirm (or correct) it.
+    const now = performance.now();
+    clock.base = now - ms; clock.frozen = ms / 1000; clock.hist = []; clock.outAt = 0; clock.since = now; clock.have = true;
+    setTimeout(() => {
+      if (Math.abs(barPos() - ms) < 3500) return; // it worked
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      if (set) { set.call(inp, String(Math.round(ms / 5000) * 5000)); inp.dispatchEvent(new Event("input", { bubbles: true })); inp.dispatchEvent(new Event("change", { bubbles: true })); }
+      setTimeout(() => { if (Math.abs(barPos() - ms) > 6500) toast("Spotify ignored the seek. Use its progress bar instead."); }, 1500);
+    }, 1500);
+  }
+
+  // ---------- Parsers ----------
+  function parseTTML(xml) {
+    const doc = new DOMParser().parseFromString(xml, "text/xml");
+    const lines = [];
+    doc.querySelectorAll("p").forEach((p) => {
+      const start = parseClock(p.getAttribute("begin")), end = parseClock(p.getAttribute("end"));
+      const words = [];
+      p.querySelectorAll(":scope > span[begin]").forEach((s) => {
+        if (s.querySelector("span[begin]")) return;
+        words.push({ text: s.textContent, start: parseClock(s.getAttribute("begin")), end: parseClock(s.getAttribute("end")) });
+      });
+      // Preserve spacing between spans (TTML puts spaces as text nodes between spans).
+      const spaced = [];
+      let prevSpan = null;
+      p.childNodes.forEach((n) => {
+        if (n.nodeType === 3 && n.textContent.trim() === "" && spaced.length) spaced[spaced.length - 1].space = true;
+        if (n.nodeType === 1 && n.getAttribute("begin") != null) {
+          const w = words.find((w) => w.text === n.textContent && w.start === parseClock(n.getAttribute("begin")));
+          if (w) spaced.push({ ...w, space: false });
+        }
+      });
+      const finalWords = spaced.length ? spaced : words;
+      if (finalWords.length) lines.push({ start: start || finalWords[0].start, end: end || finalWords.at(-1).end, words: finalWords });
+      else if (p.textContent.trim()) lines.push({ start, end, words: [{ text: p.textContent.trim(), start, end, space: false }] });
+    });
+    return lines;
+  }
+  function parseLRC(lrc) {
+    const raw = [];
+    lrc.split("\n").forEach((l) => {
+      const m = l.match(/^\[(\d+):(\d+(?:\.\d+)?)\](.*)$/);
+      if (m && m[3].trim()) raw.push({ start: +m[1]*60 + +m[2], text: m[3].trim() });
+    });
+    return raw.map((r, i) => {
+      const end = raw[i + 1]?.start ?? r.start + 5;
+      const toks = r.text.split(/\s+/), dur = (end - r.start) / toks.length;
+      return { start: r.start, end, words: toks.map((t, j) => ({ text: t, start: r.start + j*dur, end: r.start + (j+1)*dur, space: true })), lineOnly: true };
+    });
+  }
+
+  // ---------- Overlay ----------
+  const root = document.createElement("div");
+  root.id = "wsync-root";
+  root.innerHTML = '<button id="wsync-close" aria-label="Close lyrics">Close</button><div id="wsync-status"></div><div id="wsync-scroll"></div>';
+  document.body.appendChild(root);
+  const toggle = document.createElement("button");
+  toggle.id = "wsync-toggle"; toggle.textContent = "Lyrics";
+  document.body.appendChild(toggle);
+  const sync = document.createElement("div"); sync.id = "wsync-sync";
+  sync.innerHTML = '<button aria-label="Lyrics later" title="Lyrics later (Shift for bigger steps)">−</button><span id="wsync-off" title="Click to reset"></span><button aria-label="Lyrics sooner" title="Lyrics sooner (Shift for bigger steps)">+</button>';
+  root.appendChild(sync);
+  const offEl = sync.children[1];
+  const showOff = () => { offEl.textContent = "Offset " + (offset >= 0 ? "+" : "\u2212") + Math.abs(offset).toFixed(2) + "s"; };
+  const offKey = () => "wsync-offset-" + (state.source || "none");
+  const loadOffset = () => { try { return Number(localStorage.getItem(offKey()) ?? localStorage.getItem("wsync-offset")) || 0; } catch (e) { return 0; } };
+  const setOffset = (v) => { offset = Math.round(v * 100) / 100; try { localStorage.setItem(offKey(), String(offset)); } catch (e) {} showOff(); };
+  sync.children[0].onclick = (e) => setOffset(offset - (e.shiftKey ? 0.25 : 0.05));
+  sync.children[2].onclick = (e) => setOffset(offset + (e.shiftKey ? 0.25 : 0.05));
+  offEl.onclick = () => setOffset(0);
+  addEventListener("keydown", (e) => {
+    if (!state.open || typing() || !root.matches(":hover")) return;
+    const d = e.shiftKey ? 0.25 : 0.05;
+    if (e.key === "[" || e.key === "{") setOffset(offset - d);
+    if (e.key === "]" || e.key === "}") setOffset(offset + d);
+  });
+  showOff();
+
+  // Album art as the page background (Media Session artwork, falling back to the cover in the player bar).
+  const bg = document.createElement("div"); bg.id = "wsync-bg";
+  const shade = document.createElement("div"); shade.id = "wsync-shade";
+  root.prepend(shade); root.prepend(bg);
+  const artUrl = () => {
+    try {
+      const a = navigator.mediaSession.metadata?.artwork;
+      if (a && a.length) {
+        let best = "", bs = -1;
+        for (let i = 0; i < a.length; i++) { const sz = parseInt(a[i].sizes) || 0; if (sz >= bs) { bs = sz; best = a[i].src; } }
+        if (best) return best;
+      }
+    } catch (e) {}
+    const src = $('[data-testid="cover-art-image"]')?.src || "";
+    return src.replace("ab67616d00004851", "ab67616d0000b273");
+  };
+  const setArt = (u) => {
+    state.art = u;
+    const img = new Image();
+    img.onload = () => {
+      if (state.art !== u) return;
+      bg.classList.remove("on");
+      setTimeout(() => { if (state.art !== u) return; bg.style.backgroundImage = 'url("' + u + '")'; bg.classList.add("on"); }, 300);
+    };
+    img.src = u;
+  };
+  // ---------- Floating panel: drag, resize, expand ----------
+  const closeBtn = root.querySelector("#wsync-close");
+  const bar = document.createElement("div"); bar.id = "wsync-bar";
+  bar.innerHTML = '<span id="wsync-title">Lyrics</span>';
+  const fullBtn = document.createElement("button"); fullBtn.id = "wsync-full"; fullBtn.textContent = "Expand"; fullBtn.title = "Toggle fullscreen";
+  bar.appendChild(fullBtn); bar.appendChild(closeBtn); root.appendChild(bar);
+  const grip = document.createElement("div"); grip.id = "wsync-grip"; grip.title = "Drag to resize"; root.appendChild(grip);
+  let geo = null;
+  try { geo = JSON.parse(localStorage.getItem("wsync-geo")); } catch (e) {}
+  const clampGeo = (g) => {
+    const w = Math.min(Math.max(g.w, 260), innerWidth - 16), h = Math.min(Math.max(g.h, 240), innerHeight - 16);
+    return { w, h, x: Math.min(Math.max(g.x, 8), innerWidth - w - 8), y: Math.min(Math.max(g.y, 8), innerHeight - h - 8) };
+  };
+  const applyGeo = () => {
+    if (!geo || !isFinite(geo.x + geo.y + geo.w + geo.h)) return;
+    geo = clampGeo(geo);
+    Object.assign(root.style, { left: geo.x + "px", top: geo.y + "px", right: "auto", bottom: "auto", width: geo.w + "px", height: geo.h + "px" });
+  };
+  const saveGeo = () => { try { localStorage.setItem("wsync-geo", JSON.stringify(geo)); } catch (e) {} };
+  const curGeo = () => { const r = root.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
+  const isFull = () => root.classList.contains("full");
+  let drag = null, rs = null;
+  bar.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button") || isFull()) return;
+    drag = { g: curGeo(), px: e.clientX, py: e.clientY }; bar.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  bar.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    geo = clampGeo({ ...drag.g, x: drag.g.x + e.clientX - drag.px, y: drag.g.y + e.clientY - drag.py }); applyGeo();
+  });
+  bar.addEventListener("pointerup", () => { if (drag) { drag = null; saveGeo(); } });
+  grip.addEventListener("pointerdown", (e) => {
+    if (isFull()) return;
+    rs = { g: curGeo(), px: e.clientX, py: e.clientY }; grip.setPointerCapture(e.pointerId); e.preventDefault();
+  });
+  grip.addEventListener("pointermove", (e) => {
+    if (!rs) return;
+    geo = clampGeo({ ...rs.g, w: Math.min(rs.g.w + e.clientX - rs.px, innerWidth - rs.g.x - 8), h: Math.min(rs.g.h + e.clientY - rs.py, innerHeight - rs.g.y - 8) }); applyGeo();
+  });
+  grip.addEventListener("pointerup", () => { if (rs) { rs = null; saveGeo(); } });
+  fullBtn.onclick = () => { fullBtn.textContent = root.classList.toggle("full") ? "Shrink" : "Expand"; };
+  addEventListener("resize", applyGeo);
+
+  const dbg = document.createElement("div"); dbg.id = "wsync-debug"; root.appendChild(dbg);
+  const diag = document.createElement("div"); diag.id = "wsync-diag"; root.appendChild(diag);
+  let diagOn = false;
+  addEventListener("keydown", (e) => { if (state.open && !typing() && root.matches(":hover") && (e.key === "d" || e.key === "D")) { diagOn = !diagOn; diag.style.display = diagOn ? "block" : "none"; root.classList.toggle("dbg", diagOn); } });
+  const report = () => {
+    const L = [], els = [...document.querySelectorAll("video, audio")];
+    L.push("media elements: " + els.length + "  iframes: " + document.querySelectorAll("iframe").length);
+    els.slice(0, 4).forEach((m) => { try { L.push(m.tagName + " dur=" + m.duration + " t=" + m.currentTime.toFixed(2) + " paused=" + m.paused); } catch (e) {} });
+    const pb = document.querySelector('[data-testid="playback-progressbar"]'), inp = pb && pb.querySelector("input");
+    L.push("timer: " + (document.querySelector('[data-testid="playback-position"]')?.textContent || "none"));
+    L.push("bar input: " + (inp ? inp.value + " / " + inp.max : "none"));
+    L.push("bar html: " + (pb ? pb.outerHTML.slice(0, 350) : "none"));
+    return L.join("\n");
+  };
+  const scroller = root.querySelector("#wsync-scroll"), status = root.querySelector("#wsync-status");
+  status.textContent = "Play a track on Spotify to see lyrics.";
+
+  const setOpen = (v) => {
+    state.open = v; root.classList.toggle("open", v); toggle.style.display = v ? "none" : "";
+    if (v) { applyGeo(); state.lastF = 0; loop(); }
+    else { root.classList.remove("full"); fullBtn.textContent = "Expand"; cancelAnimationFrame(state.raf); }
+  };
+  toggle.onclick = () => setOpen(!state.open);
+  root.querySelector("#wsync-close").onclick = () => setOpen(false);
+  addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !state.open || typing()) return;
+    if (isFull()) { root.classList.remove("full"); fullBtn.textContent = "Expand"; } else setOpen(false);
+  });
+
+  function render() {
+    scroller.innerHTML = "";
+    state.lines.forEach((ln, i) => {
+      const el = document.createElement("div");
+      el.className = "wsync-line"; el.dataset.i = i;
+      ln.words.forEach((w) => {
+        const s = document.createElement("span");
+        s.className = "wsync-word"; s.textContent = w.text + (w.space ? " " : "");
+        w.el = s; el.appendChild(s);
+      });
+      ln.el = el;
+      el.onclick = () => seekTo(ln.start - offset);
+      scroller.appendChild(el);
+    });
+    state.idx = -1;
+  }
+
+  function frame() {
+    const t = nowSec() + offset;
+    const nowMs = performance.now();
+    if (nowMs - (frame.dbgAt || 0) > 250) { frame.dbgAt = nowMs; if (nowMs - stats.resetAt > 5000) { stats.shown = stats.gap; stats.gap = 0; stats.resetAt = nowMs; } dbg.textContent = "sync:" + (offset >= 0 ? "+" : "") + offset.toFixed(2) + "s clock:" + clockSrc + " t:" + t.toFixed(1) + " lines:" + state.lines.length + " line:" + state.idx + " source:" + (state.source || "-") + " upd:" + (stats.ticks.length / 5).toFixed(1) + "/s gap:" + Math.round(stats.shown) + "ms reloads:" + stats.reloads + " flips:" + stats.flips; if (diagOn) diag.textContent = report(); }
+    let idx = -1;
+    for (let i = 0; i < state.lines.length; i++) if (state.lines[i].start <= t) idx = i; else break;
+    if (idx !== state.idx) {
+      state.lines.forEach((l, i) => {
+        l.el.classList.toggle("active", i === idx);
+        l.el.classList.toggle("past", i < idx);
+      });
+      if (idx >= 0) { const el = state.lines[idx].el; scroller.scrollTo({ top: el.offsetTop - (scroller.clientHeight - el.offsetHeight) / 2, behavior: "smooth" }); }
+      state.idx = idx;
+    }
+    if (idx >= 0) {
+      for (const w of state.lines[idx].words) {
+        const p = Math.min(1, Math.max(0, (t - w.start) / Math.max(0.05, w.end - w.start)));
+        const st = p >= 1 ? 2 : p > 0 ? 1 : 0;
+        const q = st === 1 ? Math.round(p * 200) / 2 : st === 2 ? 100 : 0;
+        if (q !== w.q) { w.q = q; w.el.style.setProperty("--p", q + "%"); }
+        if (st !== w.st) { w.st = st; w.el.classList.toggle("sung", st === 2); w.el.classList.toggle("now", st === 1); }
+      }
+    }
+  }
+  function loop() {
+    const n = performance.now();
+    if (state.lastF) stats.gap = Math.max(stats.gap, n - state.lastF);
+    state.lastF = n;
+    syncClock(); frame();
+    if (state.open) state.raf = requestAnimationFrame(loop);
+  }
+
+  // ---------- Track change ----------
+  async function load(info, id) {
+    status.textContent = "Finding lyrics…"; status.style.display = "block";
+    scroller.innerHTML = ""; state.lines = [];
+    console.log("[wordsync] track", info);
+    const res = await browser.runtime.sendMessage({ type: "lyrics", ...info });
+    if (state.key !== id) return;
+    state.source = res.kind === "ttml" ? "Better Lyrics" : res.kind === "lrc" ? "LRCLIB" : "none";
+    offset = loadOffset(); showOff();
+    if (res.kind === "ttml") state.lines = parseTTML(res.body);
+    else if (res.kind === "lrc") state.lines = parseLRC(res.body);
+    if (!state.lines.length) { status.style.display = "block"; status.textContent = "No synced lyrics found for " + info.title + "."; return; }
+    status.style.display = "none";
+    status.textContent = "";
+    root.classList.toggle("line-only", !!state.lines[0].lineOnly);
+    render();
+  }
+  let pendingId = "";
+  setInterval(() => {
+    const u = artUrl(); if (u && u !== state.art) setArt(u);
+    const info = trackInfo();
+    if (!info) { if (!state.key) { status.style.display = "block"; status.textContent = "Play a track on Spotify to see lyrics."; } return; }
+    if (!(info.duration > 0)) return; // timer not populated yet
+    // Identity = title + length. The artist string differs between Spotify's sources, so using it can make
+    // one song look like several and reload (blank) the lyrics. Two polls in a row must agree to switch.
+    const id = info.title.trim().toLowerCase() + "|" + Math.round(info.duration);
+    if (id === state.key) { pendingId = ""; return; }
+    if (id !== pendingId) { pendingId = id; return; }
+    pendingId = ""; state.key = id; stats.reloads++;
+    clock.have = false; clock.hist = []; clock.outAt = 0; clock.lastKey = null; clock.base = performance.now(); clock.frozen = 0;
+    load(info, id);
+  }, 1000);
+})();
