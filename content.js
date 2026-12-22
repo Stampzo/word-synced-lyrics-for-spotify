@@ -171,7 +171,9 @@
   root.innerHTML = '<button id="wsync-close" aria-label="Close lyrics">Close</button><div id="wsync-status"></div><div id="wsync-scroll"></div>';
   document.body.appendChild(root);
   const toggle = document.createElement("button");
-  toggle.id = "wsync-toggle"; toggle.textContent = "Lyrics";
+  toggle.id = "wsync-toggle"; toggle.type = "button"; toggle.className = "float";
+  toggle.title = "Word-synced lyrics"; toggle.setAttribute("aria-label", "Word-synced lyrics");
+  toggle.append(...new DOMParser().parseFromString('<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="6" y="3" width="6" height="11" rx="3"/><path d="M3 11a6 6 0 0 0 12 0M9 17v4M6 21h6M19 3v6M16 6h6"/></svg>', "text/html").body.childNodes);
   document.body.appendChild(toggle);
   const sync = document.createElement("div"); sync.id = "wsync-sync";
   sync.innerHTML = '<button aria-label="Lyrics later" title="Lyrics later (Shift for bigger steps)">−</button><span id="wsync-off" title="Click to reset"></span><button aria-label="Lyrics sooner" title="Lyrics sooner (Shift for bigger steps)">+</button>';
@@ -306,6 +308,42 @@
   };
 
 
+  // ---------- Playback controls (drive Spotify's own buttons) ----------
+  const icon = (d) => '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="' + d + '"/></svg>';
+  const PLAY = icon("M8 5v14l11-7z"), PAUSE = icon("M6 5h4v14H6zM14 5h4v14h-4z");
+  const ctl = document.createElement("div"); ctl.id = "wsync-controls";
+  const markup = (html) => [...new DOMParser().parseFromString(html, "text/html").body.childNodes];
+  ctl.append(...markup('<div id="wsync-seekrow"><span>0:00</span><input type="range" min="0" max="1000" value="0" aria-label="Seek"><span>0:00</span></div>' +
+    '<div id="wsync-row"><div id="wsync-buttons">' +
+    '<button data-a="skip-back" aria-label="Previous">' + icon("M6 5h2v14H6zM20 5v14L9 12z") + '</button>' +
+    '<button data-a="playpause" aria-label="Play or pause">' + PLAY + '</button>' +
+    '<button data-a="skip-forward" aria-label="Next">' + icon("M16 5h2v14h-2zM4 5v14l11-7z") + '</button></div></div>'));
+  root.appendChild(ctl);
+  ctl.querySelector("#wsync-row").appendChild(sync);
+  for (const btn of ctl.querySelectorAll("#wsync-buttons button")) {
+    btn.onclick = () => {
+      const real = $('[data-testid="control-button-' + btn.dataset.a + '"]');
+      if (real) real.click(); else toast("Can't find Spotify's button.");
+    };
+  }
+  const slider = ctl.querySelector("input"), times = ctl.querySelectorAll("#wsync-seekrow span");
+  const playBtn = ctl.querySelector('[data-a="playpause"]');
+  const fmt = (ms) => Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
+  let seeking = false, ctlAt = 0, shownPlaying = false;
+  slider.addEventListener("input", () => { seeking = true; times[0].textContent = fmt(Number(slider.value)); });
+  slider.addEventListener("change", () => { seekTo(Number(slider.value) / 1000); seeking = false; });
+  function updateControls() {
+    const now = performance.now();
+    if (now - ctlAt < 200) return;
+    ctlAt = now;
+    const dims = scroller.clientWidth + "x" + scroller.clientHeight;
+    if (dims !== lastSize) { lastSize = dims; state.idx = -2; } // resized: re-fit and re-centre the current line
+    const max = Number($c('[data-testid="playback-progressbar"] input')?.getAttribute("max")) || 0;
+    if (max) { slider.max = max; times[1].textContent = fmt(max); }
+    if (!seeking && max) { const ms = Math.max(0, Math.min(posAt(now) * 1000, max)); slider.value = ms; times[0].textContent = fmt(ms); }
+    if (clock.playing !== shownPlaying) { shownPlaying = clock.playing; playBtn.replaceChildren(...markup(shownPlaying ? PAUSE : PLAY)); }
+  }
+
   const dbg = document.createElement("div"); dbg.id = "wsync-debug"; root.appendChild(dbg);
   const diag = document.createElement("div"); diag.id = "wsync-diag"; root.appendChild(diag);
   let diagOn = false;
@@ -324,7 +362,7 @@
   status.textContent = "Play a track on Spotify to see lyrics.";
 
   const setOpen = (v) => {
-    state.open = v; root.classList.toggle("open", v); toggle.style.display = v ? "none" : "";
+    state.open = v; root.classList.toggle("open", v); toggle.classList.toggle("on", v);
     if (v) {
       applyGeo(); state.lastF = 0;
       if (mode === "pip" && pipSupported() && !pipWin) openPip(); else { stopLoop(); loop(); }
@@ -356,7 +394,19 @@
     state.idx = -1;
   }
 
+  // Keep the current line fully visible between the top bar and the controls, shrinking it if it is too tall.
+  let fitted = null, lastSize = "";
+  function showLine(el) {
+    if (fitted) fitted.style.fontSize = "";
+    fitted = el; el.style.fontSize = "";
+    const top = 48, room = Math.max(60, scroller.clientHeight - top - ctl.offsetHeight);
+    let size = parseFloat((state.win || window).getComputedStyle(el).fontSize);
+    while (el.offsetHeight > room && size > 13) { size -= 1.5; el.style.fontSize = size + "px"; }
+    scroller.scrollTo({ top: el.offsetTop - top - Math.max(0, room - el.offsetHeight) / 2, behavior: "smooth" });
+  }
+
   function frame() {
+    updateControls();
     const t = nowSec() + offset;
     const nowMs = performance.now();
     if (nowMs - (frame.dbgAt || 0) > 250) { frame.dbgAt = nowMs; if (nowMs - stats.resetAt > 5000) { stats.shown = stats.gap; stats.gap = 0; stats.resetAt = nowMs; } dbg.textContent = "sync:" + (offset >= 0 ? "+" : "") + offset.toFixed(2) + "s clock:" + clockSrc + " t:" + t.toFixed(1) + " lines:" + state.lines.length + " line:" + state.idx + " source:" + (state.source || "-") + " upd:" + (stats.ticks.length / 5).toFixed(1) + "/s gap:" + Math.round(stats.shown) + "ms reloads:" + stats.reloads + " flips:" + stats.flips; if (diagOn) diag.textContent = report(); }
@@ -367,7 +417,7 @@
         l.el.classList.toggle("active", i === idx);
         l.el.classList.toggle("past", i < idx);
       });
-      if (idx >= 0) { const el = state.lines[idx].el; scroller.scrollTo({ top: el.offsetTop - (scroller.clientHeight - el.offsetHeight) / 2, behavior: "smooth" }); }
+      if (idx >= 0) showLine(state.lines[idx].el);
       state.idx = idx;
     }
     if (idx >= 0) {
@@ -431,7 +481,19 @@
     useSource(found[preferred] ? preferred : names[0]);
   }
   let pendingId = "";
+  // Sit next to Spotify's own lyrics/queue buttons; float in the corner if the player bar isn't there.
+  function placeToggle() {
+    const next = $('[data-testid="lyrics-button"]') || $('[data-testid="control-button-queue"]');
+    if (next && next.parentElement) {
+      if (toggle.nextSibling !== next) next.parentElement.insertBefore(toggle, next);
+      toggle.classList.remove("float");
+    } else if (toggle.parentElement !== document.body) {
+      document.body.appendChild(toggle); toggle.classList.add("float");
+    }
+  }
+  placeToggle();
   setInterval(() => {
+    placeToggle(); // Spotify re-renders its player bar, so re-check
     const u = artUrl(); if (u && u !== state.art) setArt(u);
     const info = trackInfo();
     if (!info) { if (!state.key) { status.style.display = "block"; status.textContent = "Play a track on Spotify to see lyrics."; } return; }

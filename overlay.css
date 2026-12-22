@@ -1,4 +1,7 @@
-#wsync-toggle{position:fixed;right:20px;bottom:100px;z-index:9998;padding:8px 14px;border:0;border-radius:999px;background:#1ed760;color:#000;font:600 13px system-ui,sans-serif;cursor:pointer}
+#wsync-toggle{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border:0;background:transparent;color:#b3b3b3;cursor:pointer}
+#wsync-toggle:hover{color:#fff}
+#wsync-toggle.on{color:#1ed760}
+#wsync-toggle.float{position:fixed;right:20px;bottom:100px;z-index:9998;border-radius:50%;background:#1f1f1f}
 #wsync-toggle:focus-visible,#wsync-root button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 
 /* Floating panel (bottom-right by default); .full makes it fill the page */
@@ -22,12 +25,12 @@
 #wsync-toast{display:none;position:absolute;top:52px;left:50%;transform:translateX(-50%);padding:8px 16px;border-radius:999px;background:rgba(0,0,0,.65);font:500 13px system-ui,sans-serif;z-index:4;white-space:nowrap}
 
 /* Text scales with the panel (container query units) */
-#wsync-scroll{position:relative;height:100%;overflow-y:auto;padding:42cqh 6cqw;box-sizing:border-box;scrollbar-width:none;text-align:left}
-.wsync-line{max-width:900px;margin:0 auto .5em;font-size:clamp(18px,5.4cqw,54px);font-weight:800;line-height:1.2;opacity:.28;transition:opacity .35s;contain:layout style;cursor:pointer}
+#wsync-scroll{position:relative;height:100%;overflow-x:hidden;overflow-y:auto;padding:60px 6cqw 65cqh;box-sizing:border-box;scrollbar-width:none;text-align:left}
+.wsync-line{max-width:900px;margin:0 auto .5em;font-size:clamp(17px,min(5.4cqw,4.3cqh),54px);overflow-wrap:break-word;font-weight:800;line-height:1.2;opacity:.28;transition:opacity .35s;contain:layout style;cursor:pointer}
 .wsync-line.past{opacity:.45}
 .wsync-line.active{opacity:1}
 .wsync-line:not(.active):hover{opacity:.75}
-.wsync-word{display:inline-block;white-space:pre;color:transparent;background:linear-gradient(90deg,#fff var(--p,0%),rgba(255,255,255,.42) var(--p,0%));-webkit-background-clip:text;background-clip:text}
+.wsync-word{white-space:pre-wrap;color:transparent;background:linear-gradient(90deg,#fff var(--p,0%),rgba(255,255,255,.42) var(--p,0%));-webkit-background-clip:text;background-clip:text}
 .wsync-line.past .wsync-word,.wsync-word.sung{background:none;color:#fff;--p:100%}
 .wsync-line:not(.active):not(.past) .wsync-word{background:none;color:rgba(255,255,255,.6)}
 
@@ -39,13 +42,24 @@
 #wsync-off{cursor:pointer;min-width:96px;text-align:center}
 
 /* Debug readout: hidden until you press D while hovering the panel */
-#wsync-debug{display:none;position:absolute;left:12px;right:12px;bottom:46px;font:11px ui-monospace,monospace;opacity:.55;z-index:2;word-break:break-word}
+#wsync-debug{display:none;position:absolute;left:12px;right:12px;bottom:112px;font:11px ui-monospace,monospace;opacity:.55;z-index:2;word-break:break-word}
 #wsync-root.dbg #wsync-debug{display:block}
-#wsync-diag{display:none;position:absolute;left:12px;right:12px;bottom:76px;max-height:40%;overflow:auto;font:10px/1.4 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;opacity:.85;background:rgba(0,0,0,.55);padding:6px 8px;border-radius:6px;z-index:2}
+#wsync-diag{display:none;position:absolute;left:12px;right:12px;bottom:142px;max-height:35%;overflow:auto;font:10px/1.4 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;opacity:.85;background:rgba(0,0,0,.55);padding:6px 8px;border-radius:6px;z-index:2}
 
 @media (prefers-reduced-motion:reduce){.wsync-line,#wsync-bg{transition:none}}
 #wsync-bar #wsync-source{margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #wsync-bar button:disabled{cursor:default;opacity:.65;background:rgba(0,0,0,.3)}
+/* Playback controls */
+#wsync-controls{position:absolute;left:0;right:0;bottom:0;z-index:2;display:flex;flex-direction:column;gap:6px;padding:24px 22px 10px;background:linear-gradient(transparent,rgba(0,0,0,.7) 45%)}
+#wsync-seekrow{display:flex;align-items:center;gap:8px;font:11px system-ui,sans-serif;opacity:.85}
+#wsync-seekrow input{flex:1;min-width:0;accent-color:#1ed760;cursor:pointer}
+#wsync-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 16px}
+#wsync-buttons{display:flex;gap:10px}
+#wsync-buttons button{width:32px;height:32px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:transparent;color:#fff;cursor:pointer}
+#wsync-buttons button:hover{background:rgba(255,255,255,.14)}
+#wsync-row #wsync-sync{position:static;transform:none}
 /* In Picture-in-Picture, controls stay hidden until you point at the window */
-#wsync-root.pip #wsync-bar,#wsync-root.pip #wsync-sync{opacity:0;transition:opacity .2s}
-#wsync-root.pip:hover #wsync-bar,#wsync-root.pip:hover #wsync-sync,#wsync-root.pip #wsync-bar:focus-within,#wsync-root.pip #wsync-sync:focus-within{opacity:1}
+#wsync-root.pip #wsync-bar,#wsync-root.pip #wsync-controls{opacity:0;transition:opacity .2s}
+#wsync-root.pip:hover #wsync-bar,#wsync-root.pip:hover #wsync-controls,#wsync-root.pip #wsync-bar:focus-within,#wsync-root.pip #wsync-controls:focus-within{opacity:1}
+/* Glow on the line being sung */
+.wsync-line.active{filter:drop-shadow(0 0 6px rgba(255,255,255,.45)) drop-shadow(0 0 18px rgba(190,160,255,.35))}
