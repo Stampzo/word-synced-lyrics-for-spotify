@@ -44,3 +44,8 @@
 #wsync-diag{display:none;position:absolute;left:12px;right:12px;bottom:76px;max-height:40%;overflow:auto;font:10px/1.4 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;opacity:.85;background:rgba(0,0,0,.55);padding:6px 8px;border-radius:6px;z-index:2}
 
 @media (prefers-reduced-motion:reduce){.wsync-line,#wsync-bg{transition:none}}
+#wsync-bar #wsync-source{margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#wsync-bar button:disabled{cursor:default;opacity:.65;background:rgba(0,0,0,.3)}
+/* In Picture-in-Picture, controls stay hidden until you point at the window */
+#wsync-root.pip #wsync-bar,#wsync-root.pip #wsync-sync{opacity:0;transition:opacity .2s}
+#wsync-root.pip:hover #wsync-bar,#wsync-root.pip:hover #wsync-sync,#wsync-root.pip #wsync-bar:focus-within,#wsync-root.pip #wsync-sync:focus-within{opacity:1}

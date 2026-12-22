@@ -347,7 +347,7 @@
       ln.words.forEach((w) => {
         const s = document.createElement("span");
         s.className = "wsync-word"; s.textContent = w.text + (w.space ? " " : "");
-        w.el = s; el.appendChild(s);
+        w.el = s; w.q = w.st = undefined; el.appendChild(s);
       });
       ln.el = el;
       el.onclick = () => seekTo(ln.start - offset);
@@ -390,21 +390,45 @@
   }
 
   // ---------- Track change ----------
+  // ---------- Lyric source picker ----------
+  const srcBtn = document.createElement("button"); srcBtn.id = "wsync-source";
+  bar.querySelector("#wsync-title").replaceWith(srcBtn);
+  let available = {}, preferred = "Better Lyrics";
+  try { preferred = localStorage.getItem("wsync-source") || preferred; } catch (e) {}
+  function showSource(searching) {
+    const names = Object.keys(available);
+    srcBtn.disabled = searching || names.length < 2;
+    srcBtn.textContent = searching ? "Searching\u2026" : !names.length ? "No lyrics found" : names.length === 1 ? "Only " + names[0] : state.source + " \u21c4";
+    srcBtn.title = names.length > 1 ? "Switch lyric source" : names.length === 1 ? "This is the only source with lyrics for this song" : "";
+  }
+  function useSource(name) {
+    state.source = name; state.lines = available[name];
+    offset = loadOffset(); showOff(); render(); showSource();
+  }
+  srcBtn.onclick = () => {
+    const names = Object.keys(available);
+    if (names.length < 2) return;
+    preferred = names[(names.indexOf(state.source) + 1) % names.length];
+    try { localStorage.setItem("wsync-source", preferred); } catch (e) {}
+    useSource(preferred);
+  };
+
   async function load(info, id) {
-    status.textContent = "Finding lyrics…"; status.style.display = "block";
-    scroller.innerHTML = ""; state.lines = [];
-    console.log("[wordsync] track", info);
-    const res = await browser.runtime.sendMessage({ type: "lyrics", ...info });
+    status.textContent = "Finding lyrics\u2026"; status.style.display = "block";
+    scroller.innerHTML = ""; state.lines = []; available = {}; showSource(true);
+    let res = null;
+    try { res = await browser.runtime.sendMessage({ type: "lyrics", ...info }); } catch (e) { console.warn("[wordsync]", e); }
     if (state.key !== id) return;
-    state.source = res.kind === "ttml" ? "Better Lyrics" : res.kind === "lrc" ? "LRCLIB" : "none";
-    offset = loadOffset(); showOff();
-    if (res.kind === "ttml") state.lines = parseTTML(res.body);
-    else if (res.kind === "lrc") state.lines = parseLRC(res.body);
-    if (!state.lines.length) { status.style.display = "block"; status.textContent = "No synced lyrics found for " + info.title + "."; return; }
-    status.style.display = "none";
-    status.textContent = "";
-    root.classList.toggle("line-only", !!state.lines[0].lineOnly);
-    render();
+    const found = {};
+    for (const [name, body, parse] of [["Better Lyrics", res?.ttml, parseTTML], ["LRCLIB", res?.lrc, parseLRC]]) {
+      if (!body) continue;
+      try { const lines = parse(body); if (lines.length) found[name] = lines; } catch (e) { console.warn("[wordsync]", name, e); }
+    }
+    available = found;
+    const names = Object.keys(found);
+    if (!names.length) { state.source = "none"; showSource(); status.textContent = "No synced lyrics found for " + info.title + "."; return; }
+    status.style.display = "none"; status.textContent = "";
+    useSource(found[preferred] ? preferred : names[0]);
   }
   let pendingId = "";
   setInterval(() => {
